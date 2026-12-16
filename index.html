@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>舊手機相框 · Slideshow Gift</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:#000; color:#fff; overflow:hidden;
+    font-family: -apple-system, "Microsoft JhengHei", system-ui, sans-serif; }
+  #stage { position:fixed; inset:0; }
+  /* 兩層 <img> 交叉淡入（用 img 而唔用 background-image：EXIF 旋轉方向由瀏覽器處理） */
+  .ph { position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+        opacity:0; transition:opacity 1.4s ease; pointer-events:none; }
+  .ph.on { opacity:1; }
+  #clock { position:absolute; left:0; right:0; bottom:5vh; text-align:center;
+    font-size: clamp(30px, 9vw, 110px); font-weight:300; letter-spacing:.06em;
+    text-shadow: 0 2px 24px rgba(0,0,0,.7); transition:opacity .8s; pointer-events:none; }
+  #hint { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    text-align:center; width:min(88vw, 640px); padding:0 8px; }
+  #hint h1 { font-size:clamp(22px,6vw,34px); font-weight:600; margin:0 0 14px; }
+  #hint p { font-size:clamp(14px,4.2vw,18px); line-height:1.75; color:#c7d2e0; margin:0 0 22px; }
+  .btn { display:inline-block; border:0; border-radius:999px; padding:14px 30px;
+    font-size:clamp(15px,4.4vw,19px); font-weight:700; cursor:pointer;
+    background:#ffb542; color:#14181f; }
+  .btn.ghost { background:rgba(255,255,255,.12); color:#fff; margin-left:10px; }
+  input[type=file] { display:none; }
+  #again { position:absolute; left:50%; bottom:calc(5vh + 110px); transform:translateX(-50%);
+    padding:8px 18px; font-size:14px; border-radius:999px; border:1px solid rgba(255,255,255,.25);
+    background:rgba(0,0,0,.55); color:#fff; display:none; }
+  #tip { position:absolute; left:50%; top:24px; transform:translateX(-50%);
+    font-size:13px; color:#c7d2e0; background:rgba(0,0,0,.55); padding:8px 16px; border-radius:999px;
+    display:none; }
+  body.awake #clock { opacity:0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="clock"></div>
+</div>
+
+<div id="hint">
+  <h1>舊手機相框</h1>
+  <p>揀你要播放嘅相片（可以多選）。<br>揀完會自動輪播，每 8 秒轉一張。</p>
+  <label class="btn" for="pick">揀相片</label>
+  <button class="btn ghost" id="fs">全屏</button>
+  <input id="pick" type="file" accept="image/*" multiple>
+  <p style="margin-top:18px;font-size:13px;color:#8fa0b6">
+    舊手機用：Chrome（Android）／Safari（iPhone）。<br>
+    iPhone 冇全屏掣？Safari 分享 →「加入主畫面」，再喺主畫面開啟。
+  </p>
+</div>
+<button id="again">重新揀相</button>
+<div id="tip">撳一下畫面 → 出時鐘</div>
+
+<script>
+/* ================= 舊手機相框 · 免費送 =================
+   用法：
+   1. 將呢個 html 放落手機（WhatsApp 傳俾自己／USB／雲端都得）
+   2. 用 Chrome／Safari 開 → 揀相片 → 撳「全屏」
+   3. 插住電，設定「螢幕永遠不熄」→ 就變電子相框
+
+   想改：下面 INTERVAL = 每張停幾耐（毫秒）
+   ===================================================== */
+const INTERVAL = 8000;   // 8 秒一張
+
+const stage  = document.getElementById('stage');
+const clockEl= document.getElementById('clock');
+const hintEl = document.getElementById('hint');
+const pick   = document.getElementById('pick');
+const again  = document.getElementById('again');
+const tip    = document.getElementById('tip');
+const fsBtn  = document.getElementById('fs');
+
+let photos = [], idx = 0, timer = null, playing = false, hideTimer = null;
+let layerA = null, layerB = null;
+
+/* ---------- 時鐘 ---------- */
+function tick(){
+  const d = new Date();
+  clockEl.textContent = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+tick(); setInterval(tick, 1000);
+
+/* ---------- 揀相 ---------- */
+pick.addEventListener('change', async (e) => {
+  const files = [...e.target.files].filter(f => f.type.startsWith('image/'));
+  if (!files.length) return;
+
+  photos.forEach(u => URL.revokeObjectURL(u));
+  photos = files.map(f => URL.createObjectURL(f));
+  idx = 0;
+  hintEl.style.display = 'none';
+  again.style.display = 'none';
+  playing = true;
+
+  if (!layerA) {
+    layerA = document.createElement('img'); layerA.className = 'ph on';
+    layerB = document.createElement('img'); layerB.className = 'ph';
+    stage.insertBefore(layerA, clockEl);
+    stage.insertBefore(layerB, clockEl);
+  }
+  layerA.src = photos[0]; layerA.classList.add('on');
+  layerB.classList.remove('on');
+
+  clearInterval(timer);
+  timer = setInterval(next, INTERVAL);
+
+  goFullscreen();   // 唔 await：避免部分瀏覽器卡住
+  keepAwake();
+});
+
+/* ---------- 輪播 ---------- */
+function next(){
+  if (!photos.length) return;
+  idx = (idx + 1) % photos.length;
+  const show = layerA.classList.contains('on') ? layerB : layerA;
+  const hide = show === layerA ? layerB : layerA;
+  show.src = photos[idx];
+  show.classList.add('on');
+  hide.classList.remove('on');
+}
+
+/* 撳畫面：轉下一張 ＋ 顯示時鐘 3 秒 */
+document.body.addEventListener('click', (e) => {
+  document.body.classList.add('awake');
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(()=>document.body.classList.remove('awake'), 3000);
+  if (playing && !hintEl.contains(e.target)) next();
+});
+
+/* 長按／右鍵：暫停／繼續 */
+document.body.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (!playing) return;
+  if (timer) { clearInterval(timer); timer = null; tip.textContent = '已暫停 · 撳一下繼續'; }
+  else { timer = setInterval(next, INTERVAL); tip.textContent = '繼續播放'; }
+  tip.style.display = 'block';
+  setTimeout(()=>tip.style.display='none', 1800);
+});
+
+/* ---------- 全屏 ---------- */
+function goFullscreen(){
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) return;
+  try { const p = req.call(el); if (p && p.catch) p.catch(()=>{}); } catch(e){}
+}
+fsBtn.addEventListener('click', goFullscreen);
+
+/* ---------- 防止睡眠（Android Chrome；iOS 唔支援 → 要手動設定） ---------- */
+async function keepAwake(){
+  try {
+    if ('wakeLock' in navigator && navigator.wakeLock) await navigator.wakeLock.request('screen');
+  } catch(e){}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && playing) keepAwake(); });
+
+/* ---------- 三個指頭點兩下：出「重新揀相」掣 ---------- */
+let tapCount = 0, tapTimer = null;
+document.body.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 3) {
+    tapCount++;
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(()=>{ tapCount = 0; }, 900);
+    if (tapCount >= 2) { again.style.display = 'block'; tapCount = 0; setTimeout(()=>again.style.display='none', 6000); }
+  }
+}, {passive:true});
+again.addEventListener('click', () => pick.click());
+</script>
+</body>
+</html>
